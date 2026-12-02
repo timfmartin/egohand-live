@@ -579,3 +579,124 @@ def test_session_roundtrip_and_video_timeline():
     plan = timeline(300, 30.0, [("a",), ("b",), ("c",)], step_s=4.0)  # 10 s, 3 steps
     assert plan[0] == (0, None, 1.0) and plan[-1][0] == 2
     assert any(p[1] == 0 and 0 < p[2] < 1 for p in plan)  # a wipe from step 0 to step 1
+
+
+def _stage_hand(side, placement, t=1.0):
+    """Synthetic hand through the wire format (camera frame + T_world_camera) -> STAGE."""
+    from egohand_live.openxr_push import hand_to_stage
+    from egohand_live.synthetic import DEFAULT_T_WORLD_CAMERA, make_result
+
+    T = DEFAULT_T_WORLD_CAMERA
+    h = make_result(t, 0, T, (side,)).hands[side]
+    p, q = hand_to_stage(h.openxr_positions, h.openxr_orientations, T, placement)
+    desk = h.openxr_positions.astype(np.float64) @ T[:3, :3].T + T[:3, 3]
+    return p.astype(np.float64), q.astype(np.float64), desk
+
+
+def test_openxr_push_desk_to_stage_axes_and_known_point():
+    from egohand_live.openxr_push import R_STAGE_DESK, Placement, hand_to_stage
+
+    R = Placement().rotation()
+    assert np.allclose(R, R_STAGE_DESK) and np.isclose(np.linalg.det(R), 1.0)  # proper rotation: handedness kept
+    assert np.allclose(R @ [1, 0, 0], [1, 0, 0])  # desk right -> STAGE right
+    assert np.allclose(R @ [0, 1, 0], [0, 0, -1])  # desk away from the operator -> STAGE forward (-z)
+    assert np.allclose(R @ [0, 0, 1], [0, 1, 0])  # desk up -> STAGE up
+    # Known point: desk (0.2, 0.3, 0.1) seen by a camera with a rotated, translated pose.
+    T = np.eye(4)
+    T[:3, :3] = Rotation.from_euler("xz", [-135, 20], degrees=True).as_matrix()
+    T[:3, 3] = [0.05, -0.1, 0.6]
+    p_desk = np.array([0.2, 0.3, 0.1])
+    p_cam = (p_desk - T[:3, 3]) @ T[:3, :3]
+    pts = np.tile(p_cam, (26, 1))
+    quats = np.tile([0, 0, 0, 1.0], (26, 1))
+    p, q = hand_to_stage(pts, quats, T, Placement(offset=(0.1, 1.0, -0.2)))
+    assert np.allclose(p, [0.3, 1.1, -0.5], atol=1e-6)
+    # identity orientation in the camera frame -> the camera's rotation, expressed in STAGE
+    assert np.allclose(Rotation.from_quat(q[0]).as_matrix(), R_STAGE_DESK @ T[:3, :3], atol=1e-6)
+
+
+def test_openxr_push_keeps_joint_convention():
+    from egohand_live.openxr_push import Placement
+
+    for side in ("left", "right"):
+        for placement in (Placement(), Placement(offset=(0.3, 0.9, -0.1), yaw_deg=35.0)):
+            p, q, _ = _stage_hand(side, placement, t=0.0)
+            Rw = Rotation.from_quat(q[1]).as_matrix()  # wrist
+            x, y, z = Rw.T
+            assert np.isclose(np.linalg.det(Rw), 1.0, atol=1e-5) and np.allclose(np.cross(y, z), x, atol=1e-5)
+            assert y @ [0, 1, 0] > 0.9, side  # synthetic palm-down hand: +Y (dorsal) points up in STAGE
+            fwd = placement.rotation() @ [0, 1, 0]  # desk "away from the operator" in STAGE
+            assert -z @ fwd > 0.9, side  # -Z (distal) points along the fingers, away from the operator
+            # Rotating the frames equals rebuilding them from the moved joints (OpenXR convention kept).
+            from egohand_live.skeleton import soma25_to_openxr26
+
+            _, q2, _ = soma25_to_openxr26(p[1:], side)
+            assert np.all(np.abs(np.sum(q2 * q, axis=1)) > 1 - 1e-4), side
+            assert np.allclose(p[0], 0.5 * (p[11] + p[12]), atol=1e-5)  # palm stays between its joints
+
+
+def test_openxr_push_yaw_and_motion_scale():
+    from egohand_live.openxr_push import Placement
+
+    R = Placement(yaw_deg=90.0).rotation()
+    assert np.allclose(R @ [1, 0, 0], [0, 0, -1], atol=1e-9)  # CCW from above: desk right -> forward
+    base = Placement(offset=(0.0, 1.0, 0.0))
+    p1, q1, desk = _stage_hand("right", base)
+    c = np.array([0.0, 0.3, 0.1])
+    p2, q2, _ = _stage_hand("right", Placement(offset=(0.0, 1.0, 0.0), scale=2.0, centre=tuple(c)))
+    wrist_desk = desk[1]
+    expect_wrist = base.rotation() @ (c + 2.0 * (wrist_desk - c)) + [0.0, 1.0, 0.0]
+    assert np.allclose(p2[1], expect_wrist, atol=1e-5)  # wrist motion scaled about the centre
+    assert np.allclose(p2 - p2[1], p1 - p1[1], atol=1e-5)  # hand shape and size unchanged
+    assert np.allclose(np.abs(np.sum(q1 * q2, axis=1)), 1.0, atol=1e-5)  # orientations unchanged
+
+
+def test_openxr_push_staleness_and_backoff():
+    from egohand_live.openxr_push import Backoff, HandStaleness
+
+    s = HandStaleness(("left", "right"), stale_after=0.25)
+    assert s.expired(100.0) == []  # never pushed: nothing to deactivate
+    s.pushed("left", 10.0)
+    s.pushed("right", 10.1)
+    assert s.expired(10.2) == [] and s.expired(10.3) == ["left"]
+    s.deactivated("left")
+    assert s.expired(10.36) == ["right"] and s.active == {"left": False, "right": True}
+    s.deactivated("right")
+    assert s.expired(20.0) == []  # deactivated once, not again
+    s.pushed("left", 20.0)
+    assert s.active["left"] and s.expired(20.1) == []
+    s.reset()
+    assert s.active == {"left": False, "right": False} and s.expired(99.0) == []
+
+    b = Backoff(0.5, 5.0)
+    assert b.ready(0.0)
+    delays = [b.failed(0.0) for _ in range(6)]
+    assert delays == [0.5, 1.0, 2.0, 4.0, 5.0, 5.0] and not b.ready(4.9) and b.ready(5.0)
+    b.reset()
+    assert b.ready(0.0) and b.failed(0.0) == 0.5
+
+
+def test_openxr_push_runtime_env_and_profile(tmp_path):
+    import socket
+    from pathlib import Path
+
+    from egohand_live.openxr_push import parse_vec3, push_devices_enabled, read_runtime_env, runtime_listening
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "cloudxr.env").write_text(f"export NV_CXR_RUNTIME_DIR={run}\nexport NV_DEVICE_PROFILE='quest3'\n"
+                                     "export NV_CXR_ENABLE_PUSH_DEVICES=0\n# comment\n")  # fmt: skip
+    env = read_runtime_env(run / "cloudxr.env")
+    assert env["NV_DEVICE_PROFILE"] == "quest3" and not push_devices_enabled(env) and push_devices_enabled({})
+    assert not runtime_listening(env, run / "cloudxr.env")[0]  # no socket: runtime not started
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(run / "ipc_cloudxr"))
+    srv.listen(1)
+    assert runtime_listening(env, run / "cloudxr.env")[0]
+    srv.close()  # socket file left behind by a dead runtime
+    assert not runtime_listening(env, run / "cloudxr.env")[0]
+    assert parse_vec3("0,-0.5, 1.25") == (0.0, -0.5, 1.25)
+    # The shipped runtime profile (KEY=value, full-line comments) enables push devices.
+    profile = Path(__file__).resolve().parents[1] / "configs" / "cloudxr" / "egohand-standalone.env"
+    keys = dict(line.split("=", 1) for line in profile.read_text().splitlines() if line and not line.startswith("#"))
+    assert keys == {"NV_DEVICE_PROFILE": "quest3", "NV_CXR_ENABLE_PUSH_DEVICES": "1", "NV_ENABLE_POSE_WAIT": "0"}

@@ -5,6 +5,7 @@
     egohand-live camera-server --source realsense --bind tcp://*:5556   (on the camera host)
     egohand-live view --connect tcp://GPU_HOST:5555                      (remote viewer)
     egohand-live retarget --connect tcp://GPU_HOST:5555 --robot sharpa_wave (robot joints)
+    egohand-live openxr-push --connect tcp://GPU_HOST:5555             (hands -> CloudXR / Isaac Teleop)
     egohand-live slim-ckpt --out checkpoints/egohand_slim.ckpt
 """
 
@@ -12,6 +13,7 @@ import argparse
 import logging
 import os
 import signal
+import sys
 import time
 
 import numpy as np
@@ -364,6 +366,14 @@ def cmd_synthetic(args):
     serve(args.publish, T, args.fps, sides, args.seconds)
 
 
+def cmd_openxr_push(args):
+    from . import openxr_push
+
+    if not openxr_push.isaacteleop_available():
+        raise SystemExit(openxr_push.run_under_isaacsim(args.argv))
+    openxr_push.run(args)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="egohand-live", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
@@ -502,12 +512,46 @@ def main(argv=None):
     sy.add_argument("--seconds", type=float, default=0.0, help="stop after this long (0 = until Ctrl+C)")
     sy.set_defaults(func=cmd_synthetic)
 
+    from .openxr_push import DEFAULT_SCALE_CENTRE, DEFAULT_STAGE_OFFSET, parse_vec3
+
+    def _vec3(text):
+        try:
+            return parse_vec3(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+
+    ox = sub.add_parser("openxr-push", help="feed tracked hands to the CloudXR OpenXR runtime as push devices "
+                                            "(Isaac Teleop / Isaac Lab hand tracking without a headset)")
+    ox.add_argument("--connect", default="tcp://localhost:5555",
+                    help="hands publisher (run --publish / synthetic); tcp://*:PORT to listen instead")
+    ox.add_argument("--hands", choices=("both", "left", "right"), default="both")
+    ox.add_argument("--offset", type=_vec3, default=DEFAULT_STAGE_OFFSET, metavar="X,Y,Z",
+                    help="OpenXR STAGE position of the desk origin in m (STAGE: x right, y up, z toward the "
+                         f"operator; default {','.join(f'{v:g}' for v in DEFAULT_STAGE_OFFSET)}). "
+                         "Use --offset=X,Y,Z for negative values")
+    ox.add_argument("--yaw", type=float, default=0.0, help="rotate the desk about the vertical, deg CCW from above")
+    ox.add_argument("--motion-scale", type=float, default=1.0,
+                    help="scale wrist motion about --scale-centre; hands keep their real size")
+    ox.add_argument("--scale-centre", type=_vec3, default=DEFAULT_SCALE_CENTRE, metavar="X,Y,Z",
+                    help=f"desk point (m) the motion scale is about (default "
+                         f"{','.join(f'{v:g}' for v in DEFAULT_SCALE_CENTRE)})")
+    ox.add_argument("--extrinsics", help="4x4 T_world_camera text file (overrides the one in messages)")
+    ox.add_argument("--stale-after", type=float, default=0.25,
+                    help="mark a hand inactive when it has had no fresh data for this long (s)")
+    ox.add_argument("--stream-timeout", type=float, default=2.0, help="warn when no messages arrive for this long (s)")
+    ox.add_argument("--runtime-env", default="~/.cloudxr/run/cloudxr.env",
+                    help="env file the running CloudXR runtime wrote (<install dir>/run/cloudxr.env)")
+    ox.add_argument("--status-every", type=float, default=5.0, help="status line period (s, 0 = off)")
+    ox.set_defaults(func=cmd_openxr_push)
+
     s = sub.add_parser("slim-ckpt", help="write a weights-only checkpoint (faster loading)")
     s.add_argument("--checkpoint", help="source .ckpt (default: HF)")
     s.add_argument("--out", required=True)
     s.set_defaults(func=cmd_slim_ckpt)
 
+    argv = sys.argv[1:] if argv is None else list(argv)
     args = p.parse_args(argv)
+    args.argv = argv
     # opencv-python's bundled Qt has no fonts, and importing cv2 points QT_QPA_FONTDIR at that
     # empty folder. Import it first, then point Qt at the system fonts (or the user's choice).
     fontdir = os.environ.get("QT_QPA_FONTDIR")
