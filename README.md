@@ -37,7 +37,7 @@ your hands.
 | --- | --- | --- |
 | Hardware | €330 – €4,000 headset | webcam or D405 + printed stand |
 | Operator | wears the headset | nothing to wear |
-| View of the robot | immersive stereo | monitor |
+| View of the robot | immersive stereo | monitor, first-person from the robot's head |
 | Hand pose | measured by the headset | estimated from one image: good finger shapes, calibrated depth (±3 %) |
 | Compute | in the headset | the RTX GPU that runs Isaac Sim |
 
@@ -53,25 +53,37 @@ your hands.
   demonstrations in Isaac Lab's HDF5 format (GR00T-Mimic ready).
 - **A 3D-printable desk stand** for the D405 (FreeCAD, STEP, STL).
 
-## Isaac Teleop: standing in for the headset's hand tracking (in progress)
+## Isaac Teleop: in place of the headset's hand tracking
 
 NVIDIA Isaac Teleop lets device plugins replace the headset's hand tracking: NVIDIA's Manus glove
-plugin pushes OpenXR hand joints into the CloudXR runtime, and every consumer downstream uses them
-instead of the headset's. An egohand-live plugin does the same with the camera's hands, so that
-Isaac Lab's **hand-driven** teleoperation tasks run without code changes, viewed on a monitor
-instead of a headset:
+plugin pushes OpenXR hand joints into the CloudXR runtime, and everything downstream uses them
+instead of the headset's. `egohand-live openxr-push` does the same with the camera's hands, so
+Isaac Lab's **hand-driven** teleoperation tasks run without code changes, with no headset or XR
+client attached, viewed on a monitor:
 
 | Isaac Lab task | Input | With egohand-live |
 | --- | --- | --- |
-| GR1T2 pick-and-place, nut-pour, exhaust-pipe | hand tracking | planned, unchanged |
-| Unitree G1 with Inspire hands | hand tracking | planned, unchanged |
-| Galbot stacking (absolute mode) | hand tracking | planned, unchanged |
-| Franka cube stacking | controllers (+ hands for the gripper) | via [`isaac/arm_teleop.py`](isaac/arm_teleop.py) today |
+| GR1T2 pick-and-place | hand tracking | works: tested live with a D405, tracking and Isaac Lab on one laptop |
+| Unitree G1 with Inspire hands, pick-and-place | hand tracking | runs, both hands drive the robot; placement not yet tuned for the smaller robot |
+| GR1T2 nut-pour and exhaust-pipe, Galbot stacking (absolute mode) | hand tracking | same pipeline, not tried yet |
+| Franka cube stacking | controllers (+ hands for the gripper) | via [`isaac/arm_teleop.py`](isaac/arm_teleop.py) |
 | SO-101 stacking, G1 locomanipulation | controllers | not supported (no controller emulation) |
+
+```bash
+egohand-live run --source realsense --extrinsics outputs/T_world_camera.txt --depth-scale 1.11 \
+    --checkpoint checkpoints/egohand_slim.ckpt --compile --publish           # 1. hands from the camera
+egohand-live openxr-push --connect tcp://localhost:5555                      # 2. hands -> CloudXR push devices
+cd ~/IsaacLab && ISAACLAB_CXR_ACCEPT_EULA=1 ./isaaclab.sh -p scripts/environments/teleoperation/teleop_se3_agent.py \
+    --task IsaacContrib-PickPlace-GR1T2-Abs --viz kit \
+    --cloudxr_env /path/to/egohand-live/configs/cloudxr/egohand-standalone.env   # 3. Isaac Lab, without --xr
+```
 
 It replaces hand tracking only, not motion controllers, head or body tracking. NVIDIA's CloudXR
 runtime (installed with Isaac Lab's teleop extra, under NVIDIA's licence) still runs, without any
-headset or XR client. Status: being validated.
+headset or XR client; egohand-live ships none of its files. Placement, a first-person view from
+the robot's head with a 100° field of view, behaviour when a hand is lost, and performance:
+[docs/isaac_teleop.md](docs/isaac_teleop.md). On the laptop the humanoid tasks run at 0.2–0.3×
+real time (Pink IK and physics), so the robot lags fast hand motion.
 
 ## How it works
 
@@ -166,6 +178,7 @@ with Isaac Lab's recorder, ready for `replay_demos.py` and GR00T-Mimic.
 | Monocular depth, D405 at 0.7–1.0 m / webcam at ~0.9 m | −10 % / −13 % before `--depth-scale`, ±3 % after |
 | Retargeting (DexPilot, Sharpa Wave, 22 DoF) | 5–15 ms per hand |
 | Arm IK error while following (FR3 Duo; Franka gripper task) | 5–20 mm |
+| Isaac Lab GR1T2 pick-and-place through `openxr-push`, same laptop | 0.2–0.3× real time; < 1 ms per hands message in the plugin |
 
 ## Hardware
 
@@ -186,7 +199,8 @@ FreeCAD source, STEP and STL files are included. A webcam can sit on the same st
 
 ## Roadmap
 
-- Isaac Teleop plugin: camera hands in place of the headset's for hand-driven Isaac Lab tasks.
+- Isaac Teleop: placement for the G1, the other hand-driven tasks, demonstrations through Isaac
+  Lab's `record_demos.py`.
 - Fuse the D405's depth for absolute wrist position.
 - LeRobot export of recorded demonstrations; more Isaac Lab tasks.
 - A humanoid rig (Unitree H2 with Sharpa hands).
@@ -194,13 +208,15 @@ FreeCAD source, STEP and STL files are included. A webcam can sit on the same st
 ## Repository layout
 
 ```
-egohand_live/     live tracking, protocol, retargeting, calibration, gripper teleop math (CLI: egohand-live)
-isaac/            Isaac Sim scenes: Sharpa hands, FR3 Duo rig, Isaac Lab gripper teleop, render presets
+egohand_live/     live tracking, protocol, retargeting, calibration, gripper teleop math,
+                  OpenXR push client for Isaac Teleop (CLI: egohand-live)
+isaac/            Isaac Sim scenes: Sharpa hands, FR3 Duo rig, Isaac Lab gripper teleop, render presets,
+                  viewport field of view
 hardware/         3D-printable D405 desk stand (FreeCAD, STEP, STL)
-configs/          DexPilot retargeting configs (from NVIDIA IsaacCapture)
+configs/          DexPilot retargeting configs (from NVIDIA IsaacCapture), CloudXR runtime profile
 scripts/          setup, asset download, upstream verification
 tests/            GPU-free tests (run in CI)
-docs/             tracking and Isaac Sim details, media
+docs/             tracking, Isaac Sim and Isaac Teleop details, media
 ```
 
 ## Credits and licenses
@@ -219,3 +235,6 @@ docs/             tracking and Isaac Sim details, media
   Both CC-BY-4.0, downloaded at pinned revisions by `scripts/fetch_simready.py`. The images in
   `docs/media` show these assets; the wood desk material is from NVIDIA's base material library.
 - The gripper teleop task is Isaac Lab's (BSD-3-Clause), loaded from your Isaac Lab install.
+- `configs/cloudxr/egohand-standalone.env`: based on Isaac Lab's standalone CloudXR profile
+  (BSD-3-Clause, © The Isaac Lab Project Developers). The CloudXR runtime itself is NVIDIA's
+  proprietary software, installed with Isaac Lab's teleop extra under its EULA; not redistributed.

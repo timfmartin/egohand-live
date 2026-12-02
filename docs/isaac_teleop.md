@@ -95,6 +95,11 @@ EGOHAND_HFOV=100 ISAACLAB_CXR_ACCEPT_EULA=1 ./isaaclab.sh -p scripts/environment
     'env.sim.default_visualizer_cfg.eye=[0.0,0.12,1.68]' 'env.sim.default_visualizer_cfg.lookat=[0.0,0.5,0.95]'
 ```
 
+The G1 task (`IsaacContrib-PickPlace-G1-InspireFTP-Abs`) sets no visualizer camera, so the
+`env.sim.default_visualizer_cfg.*` overrides fail there with `'NoneType' object has no attribute
+'eye'`. Use the older viewer fields instead, which Isaac Lab forwards, with the eye lower for the
+smaller robot: `'env.viewer.eye=[0.0,0.12,1.50]' 'env.viewer.lookat=[0.0,0.5,0.95]'`.
+
 To move the camera while the task runs, use the **IsaacLab** panel → **Viewer Settings** →
 **Camera Eye / Camera Target** (x right, y forward, z up, in metres). Moving the eye back past
 y ≈ 0 puts it inside the robot's head.
@@ -147,7 +152,7 @@ Tasks whose Isaac Teleop pipeline reads **hands** (`HandsSource`) work:
 | Task | Pipeline | Status |
 | --- | --- | --- |
 | `IsaacContrib-PickPlace-GR1T2-Abs` | both wrists (Se3AbsRetargeter) + Fourier hands (DexHandRetargeter) | tested end to end with synthetic hands, and live with a D405 on one RTX 3080 Ti laptop |
-| `IsaacContrib-PickPlace-G1-InspireFTP-Abs` | both wrists + Inspire hands (same pipeline shape) | expected to work, not tried |
+| `IsaacContrib-PickPlace-G1-InspireFTP-Abs` | both wrists + Inspire hands (same pipeline shape) | runs live with a D405, both hands drive the robot; the placement is tuned for the taller GR1T2, so the table sits high for the G1 |
 
 Tasks driven by **controllers** do not work. These use `ControllersSource` for trigger or squeeze
 grippers, thumbstick locomotion or controller-pose IK, for example the Franka stack/lift teleop
