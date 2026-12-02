@@ -520,6 +520,15 @@ def main(argv=None):
         except ValueError as exc:
             raise argparse.ArgumentTypeError(str(exc)) from exc
 
+    def _vec2(text):
+        try:
+            v = tuple(float(x) for x in text.split(","))
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"expected LEFT,RIGHT numbers, got {text!r}") from exc
+        if len(v) != 2:
+            raise argparse.ArgumentTypeError(f"expected LEFT,RIGHT (2 numbers), got {text!r}")
+        return v
+
     ox = sub.add_parser("openxr-push", help="feed tracked hands to the CloudXR OpenXR runtime as push devices "
                                             "(Isaac Teleop / Isaac Lab hand tracking without a headset)")
     ox.add_argument("--connect", default="tcp://localhost:5555",
@@ -530,6 +539,10 @@ def main(argv=None):
                          f"operator; default {','.join(f'{v:g}' for v in DEFAULT_STAGE_OFFSET)}). "
                          "Use --offset=X,Y,Z for negative values")
     ox.add_argument("--yaw", type=float, default=0.0, help="rotate the desk about the vertical, deg CCW from above")
+    ox.add_argument("--hand-height", type=_vec2, default=(0.0, 0.0), metavar="LEFT,RIGHT",
+                    help="per-hand height correction in m, for a tracker that sees one hand higher than the "
+                         "other: rest both hands flat on the desk and even out their heights. "
+                         "Use --hand-height=L,R for negative values")
     ox.add_argument("--motion-scale", type=float, default=1.0,
                     help="scale wrist motion about --scale-centre; hands keep their real size")
     ox.add_argument("--scale-centre", type=_vec3, default=DEFAULT_SCALE_CENTRE, metavar="X,Y,Z",

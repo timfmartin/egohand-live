@@ -118,6 +118,7 @@ of STAGE. This lines the desk frame (x right, y away from you, z up) up with the
 | --- | --- | --- |
 | `--offset X,Y,Z` | `0,1,-0.1` | STAGE position of the desk origin (m); write `--offset=X,Y,Z` for negative values |
 | `--yaw DEG` | 0 | turn the desk about the vertical, counter-clockwise seen from above |
+| `--hand-height L,R` | `0,0` | per-hand height correction (m) when the tracker sees one hand higher than the other; write `--hand-height=L,R` for negative values |
 | `--motion-scale S` | 1 | scale wrist motion about `--scale-centre`; hands keep their real size and shape |
 | `--scale-centre X,Y,Z` | `0,0.3,0.1` | desk point (m) the scale is about |
 | `--extrinsics FILE` | – | `T_world_camera` file, overrides the one in the messages |
@@ -145,6 +146,26 @@ teleop script to see hand joint markers, then:
   float above;
 - make Z more negative to move the work area away from the robot.
 
+### Desk on the table
+
+So that a hand resting on your desk puts the robot's palm on the sim table, set the `--offset`
+Y value to
+
+    offset_y = table_top + palm_to_wrist - wrist_height
+
+- `table_top`: the packing table's top is at 0.994 m.
+- `palm_to_wrist`: how far the frame the retargeter drives sits above the robot's palm when the
+  palm lies flat. For the G1 Inspire hands (`*_wrist_yaw_link`) this is 2.4 cm.
+- `wrist_height`: your tracked wrist joint's height above the desk with your hand flat on it,
+  about 2.5 cm.
+
+This needs an accurate desk plane. Calibrate with a board (`calibrate-desk-board`): on a plain
+white desk the D405's depth finds too little texture for `calibrate-desk`. If your two flat hands
+still read different heights, even them out with `--hand-height`; monocular depth can be off by a
+few centimetres per hand. On the G1, with a D405 66 cm over the desk,
+`--offset=0,0.994,-0.135 --hand-height=-0.007,0.029` put both palms on the table. The
+`--hand-height` values belong to that camera and operator, so measure your own.
+
 ## Which tasks work
 
 Tasks whose Isaac Teleop pipeline reads **hands** (`HandsSource`) work:
@@ -152,7 +173,7 @@ Tasks whose Isaac Teleop pipeline reads **hands** (`HandsSource`) work:
 | Task | Pipeline | Status |
 | --- | --- | --- |
 | `IsaacContrib-PickPlace-GR1T2-Abs` | both wrists (Se3AbsRetargeter) + Fourier hands (DexHandRetargeter) | tested end to end with synthetic hands, and live with a D405 on one RTX 3080 Ti laptop |
-| `IsaacContrib-PickPlace-G1-InspireFTP-Abs` | both wrists + Inspire hands (same pipeline shape) | runs live with a D405, both hands drive the robot; the placement is tuned for the taller GR1T2, so the table sits high for the G1 |
+| `IsaacContrib-PickPlace-G1-InspireFTP-Abs` | both wrists + Inspire hands (same pipeline shape) | runs live with a D405, both hands drive the robot; desk and table lined up (see [Desk on the table](#desk-on-the-table)) |
 
 Tasks driven by **controllers** do not work. These use `ControllersSource` for trigger or squeeze
 grippers, thumbstick locomotion or controller-pose IK, for example the Franka stack/lift teleop

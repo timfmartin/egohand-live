@@ -613,6 +613,12 @@ def test_openxr_push_desk_to_stage_axes_and_known_point():
     assert np.allclose(p, [0.3, 1.1, -0.5], atol=1e-6)
     # identity orientation in the camera frame -> the camera's rotation, expressed in STAGE
     assert np.allclose(Rotation.from_quat(q[0]).as_matrix(), R_STAGE_DESK @ T[:3, :3], atol=1e-6)
+    # per-hand height correction: desk z up -> STAGE y up, only for the named hand
+    pl = Placement(offset=(0.1, 1.0, -0.2), hand_height=(-0.01, 0.03))
+    for side, dy in ((None, 0.0), ("left", -0.01), ("right", 0.03)):
+        p2, q2 = hand_to_stage(pts, quats, T, pl, side)
+        assert np.allclose(p2, [0.3, 1.1 + dy, -0.5], atol=1e-6)
+        assert np.allclose(q2, q, atol=1e-6)
 
 
 def test_openxr_push_keeps_joint_convention():

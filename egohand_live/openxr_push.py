@@ -77,12 +77,16 @@ class Placement:
              applied before ``offset``.
     scale:   wrist motion scale about ``centre`` (desk frame, m). Each hand is translated
              rigidly, so finger lengths and hand shape stay real size.
+    hand_height: per-hand height correction (m, desk frame) for (left, right), added first.
+             Monocular depth can see one hand consistently higher than the other; with a
+             flat hand resting on the desk, both should read the same height.
     """
 
     offset: tuple[float, float, float] = DEFAULT_STAGE_OFFSET
     yaw_deg: float = 0.0
     scale: float = 1.0
     centre: tuple[float, float, float] = DEFAULT_SCALE_CENTRE
+    hand_height: tuple[float, float] = (0.0, 0.0)
 
     def rotation(self) -> np.ndarray:
         """3x3 rotation STAGE <- desk."""
@@ -92,7 +96,7 @@ class Placement:
         return r_yaw @ R_STAGE_DESK
 
 
-def hand_to_stage(positions_cam, quats_cam_xyzw, T_world_camera, placement: Placement):
+def hand_to_stage(positions_cam, quats_cam_xyzw, T_world_camera, placement: Placement, side: str | None = None):
     """One hand's OpenXR-26 joints, camera frame -> STAGE.
 
     Args:
@@ -100,6 +104,7 @@ def hand_to_stage(positions_cam, quats_cam_xyzw, T_world_camera, placement: Plac
         quats_cam_xyzw: (26, 4) joint orientations (XYZW) in the camera frame.
         T_world_camera: 4x4 camera pose in the desk frame.
         placement: desk -> STAGE placement.
+        side: "left" / "right" for the placement's per-hand height correction (None: none).
 
     Returns:
         positions (26, 3) and orientations XYZW (26, 4) in STAGE, float32. Rotating the
@@ -109,6 +114,8 @@ def hand_to_stage(positions_cam, quats_cam_xyzw, T_world_camera, placement: Plac
 
     T = np.asarray(T_world_camera, np.float64).reshape(4, 4)
     p = np.asarray(positions_cam, np.float64).reshape(NUM_JOINTS, 3) @ T[:3, :3].T + T[:3, 3]  # desk
+    if side is not None:
+        p[:, 2] += placement.hand_height[0 if side == "left" else 1]
     if placement.scale != 1.0:
         c = np.asarray(placement.centre, np.float64)
         wrist = p[WRIST]
@@ -664,13 +671,15 @@ def _f32(b, shape):
 
 def run(args) -> None:
     sides = ("left", "right") if args.hands == "both" else (args.hands,)
-    placement = Placement(offset=args.offset, yaw_deg=args.yaw, scale=args.motion_scale, centre=args.scale_centre)
+    placement = Placement(offset=args.offset, yaw_deg=args.yaw, scale=args.motion_scale, centre=args.scale_centre,
+                          hand_height=tuple(getattr(args, "hand_height", (0.0, 0.0))))
     T_override = np.loadtxt(args.extrinsics).reshape(4, 4) if args.extrinsics else None
     stream = HandStream(args.connect)
     link = RuntimeLink(args.runtime_env, sides)
     log.info("hands from %s (%s), pushing %s; placement: STAGE offset %s, yaw %.1f deg, motion scale %.2f about "
-             "desk %s; runtime env %s", args.connect, stream.mode, "+".join(sides), placement.offset,
-             placement.yaw_deg, placement.scale, placement.centre, link.env_path)  # fmt: skip
+             "desk %s, hand height left %+.3f right %+.3f m; runtime env %s", args.connect, stream.mode,
+             "+".join(sides), placement.offset, placement.yaw_deg, placement.scale, placement.centre,
+             *placement.hand_height, link.env_path)  # fmt: skip
 
     stop = []
 
@@ -752,7 +761,7 @@ def run(args) -> None:
                                     continue
                                 t0 = time.perf_counter()
                                 p, q = hand_to_stage(_f32(h["openxr26_positions"], (26, 3)),
-                                                     _f32(h["openxr26_orientations"], (26, 4)), T, placement)  # fmt: skip
+                                                     _f32(h["openxr26_orientations"], (26, 4)), T, placement, side)  # fmt: skip
                                 if not (np.isfinite(p).all() and np.isfinite(q).all()):
                                     continue
                                 link.push(side, p, q, _f32(h["openxr26_radii"], (26,)))
