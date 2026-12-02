@@ -64,7 +64,7 @@ client attached, viewed on a monitor:
 | Isaac Lab task | Input | With egohand-live |
 | --- | --- | --- |
 | GR1T2 pick-and-place | hand tracking | works: tested live with a D405, tracking and Isaac Lab on one laptop |
-| Unitree G1 with Inspire hands, pick-and-place | hand tracking | runs, both hands drive the robot; placement not yet tuned for the smaller robot |
+| Unitree G1 with Inspire hands, pick-and-place | hand tracking | works live with a D405; a hand resting on the desk puts the robot's palm on the sim table ([placement](docs/isaac_teleop.md#desk-on-the-table)) |
 | GR1T2 nut-pour and exhaust-pipe, Galbot stacking (absolute mode) | hand tracking | same pipeline, not tried yet |
 | Franka cube stacking | controllers (+ hands for the gripper) | via [`isaac/arm_teleop.py`](isaac/arm_teleop.py) |
 | SO-101 stacking, G1 locomanipulation | controllers | not supported (no controller emulation) |
@@ -192,15 +192,16 @@ FreeCAD source, STEP and STL files are included. A webcam can sit on the same st
   heavy jobs off while teleoperating.
 - Monocular depth: finger shapes are good; the absolute distance has a camera-specific bias that
   `calibrate-depth` corrects. Beyond ~1 m from the camera the error becomes random, so keep the
-  camera within ~0.9 m of your hands.
+  camera within ~0.9 m of your hands. One hand can still sit a few centimetres higher than the
+  other; `openxr-push --hand-height` evens them out.
 - The camera should look over your shoulders at your hands; left and right are assigned by image
   position, which assumes this placement.
 - A monitor instead of an immersive view; no force or haptic feedback.
 
 ## Roadmap
 
-- Isaac Teleop: placement for the G1, the other hand-driven tasks, demonstrations through Isaac
-  Lab's `record_demos.py`.
+- Isaac Teleop: a demo clip on a desktop GPU (the laptop runs the humanoids at 0.2–0.3× real
+  time), the other hand-driven tasks, demonstrations through Isaac Lab's `record_demos.py`.
 - Fuse the D405's depth for absolute wrist position.
 - LeRobot export of recorded demonstrations; more Isaac Lab tasks.
 - A humanoid rig (Unitree H2 with Sharpa hands).
